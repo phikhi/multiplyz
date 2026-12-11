@@ -102,7 +102,8 @@ Le worker entretient la réserve prévue par le jeu, sans relancer les mondes d�
 Il réessaie les erreurs transitoires avec délai, remet les échecs dus au plafond en
 attente jusqu'au mois suivant, et conserve les versions précédentes des plans.
 Un nouveau thème n'utilise jamais le plan d'un ancien thème. Une illustration de
-scène rejetée est corrigée sans refaire les créatures ; une validation antérieure
+scène rejetée est corrigée sans refaire les créatures ; un stade refusé est redessiné
+avec les stades qui en dépendent. Une validation antérieure
 n'est réutilisée que si le modèle et la requête exacte (images et contexte) sont identiques.
 Le passage à `active` reste conditionné à la validation complète et au réglage parental.
 En cas de panne ou de plafond, le socle du jeu reste le repli normal.

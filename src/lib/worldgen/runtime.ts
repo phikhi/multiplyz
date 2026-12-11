@@ -23,7 +23,11 @@ import {
   type HistoricalCreature,
 } from "./creature-design-runtime";
 import { assertNewNames } from "./creature-design";
-import { cutoutNewCreature, generateCreatureGrowth } from "./creature-growth";
+import {
+  cutoutNewCreature,
+  generateCreatureGrowth,
+  generateCreatureStages,
+} from "./creature-growth";
 import { getApprovedMaster } from "./reference-assets";
 import { readMasterBytesFromDisk } from "./socle-assets";
 import { createWorldAssetStore, reserveRequest } from "./runtime-assets";
@@ -254,7 +258,7 @@ export function createWorldRuntime(db: AppDatabase, options: RuntimeOptions) {
           fetchImpl: chargedFetch(options.imageReservationEur),
         });
       };
-      // Retry the rejected scene asset without redrawing or republishing the rest of the world.
+      // Retry only the rejected scene asset or lineage where possible, then apply the same QA.
       const badRef = job?.lastError?.match(/^QA kid-safe échouée : asset "([^"]+)" rejeté/);
       const previous = automatic
         ? database.select().from(worlds).where(eq(worlds.index, index)).get()
@@ -264,47 +268,72 @@ export function createWorldRuntime(db: AppDatabase, options: RuntimeOptions) {
         const kind = (["teddy", "background", "tiles"] as const).find(
           (k) => candidate.assetRefs[k] === badRef[1],
         );
-        if (kind) {
-          const base =
-            kind === "teddy"
-              ? buildTeddyPrompt(options.config, theme)
-              : kind === "tiles"
-                ? buildTilesPrompt(options.config, theme)
-                : buildBackgroundPrompt(options.config, theme);
-          const prompt =
-            base +
-            (kind === "teddy"
-              ? ""
-              : `
-Environment and ecological setting: ${candidate.habitat}`) +
-            "\nRetry this illustration without any lettering, numerals, signage, logos, watermarks or signatures. Leave clothing and accessories blank.";
-          const input = {
-            prompt,
-            ...(kind === "teddy"
-              ? { refImages: [{ mimeType: "image/png" as const, data: masterBytes }] }
-              : {}),
-          };
-          const bytes = await durableOutput(
-            join(stateRoot, "image-cache-v1", String(index)),
-            imageInputKey(options.imageModel, input, job?.qaAttempts ?? 0),
-            () => providerGenerate(input),
-          );
-          const corrected = await store.write(index, `${kind}.png`, bytes);
-          const paidImageCalls = candidate.cost.paidImageCalls + 1;
+        const slot = candidate.creatures.findIndex(
+          (c) => c.stageArt?.[2] === badRef[1] || c.stageArt?.[3] === badRef[1],
+        );
+        if (kind || slot >= 0) {
+          const generateCorrection = (input: Parameters<typeof generateImage>[0]) =>
+            durableOutput(
+              join(stateRoot, "image-cache-v1", String(index)),
+              imageInputKey(options.imageModel, input, job?.qaAttempts ?? 0),
+              () => providerGenerate(input),
+            );
+          let assetRefs = candidate.assetRefs;
+          const creatures = [...candidate.creatures];
+          let extraCalls = 1;
+          if (kind) {
+            const base =
+              kind === "teddy"
+                ? buildTeddyPrompt(options.config, theme)
+                : kind === "tiles"
+                  ? buildTilesPrompt(options.config, theme)
+                  : buildBackgroundPrompt(options.config, theme);
+            const prompt =
+              base +
+              (kind === "teddy"
+                ? ""
+                : "\nEnvironment and ecological setting: " + candidate.habitat) +
+              "\nRetry this illustration without any lettering, numerals, signage, logos, watermarks or signatures. Leave clothing and accessories blank.";
+            const input = {
+              prompt,
+              ...(kind === "teddy"
+                ? { refImages: [{ mimeType: "image/png" as const, data: masterBytes }] }
+                : {}),
+            };
+            assetRefs = {
+              ...assetRefs,
+              [kind]: await store.write(index, `${kind}.png`, await generateCorrection(input)),
+            };
+          } else {
+            const creature = creatures[slot];
+            const fromStage = creature.stageArt?.[2] === badRef[1] ? 2 : 3;
+            extraCalls = fromStage === 2 ? 2 : 1;
+            creatures[slot] = await generateCreatureStages(creature, index, slot, {
+              config: options.config,
+              fromStage,
+              generate: generateCorrection,
+              readAsset: store.read,
+              writeAsset: store.write,
+              correction: (stage) => {
+                const growth = stage === 2 ? creature.design?.adolescent : creature.design?.adult;
+                return `${growth ?? ""}. Redraw with a substantial visible change in torso, head ratio and development of the existing appendages compared to every younger reference. Keep the canonical species, colours and motifs, but make the age clearly recognizable at thumbnail size. No text or symbols`;
+              },
+            });
+          }
+          if (kind !== "background")
+            assetRefs = {
+              ...assetRefs,
+              background: await store.write(
+                index,
+                "background.png",
+                store.read(assetRefs.background),
+              ),
+            };
+          const paidImageCalls = candidate.cost.paidImageCalls + extraCalls;
           const world: GeneratedWorld = {
             ...candidate,
-            assetRefs: {
-              ...candidate.assetRefs,
-              [kind]: corrected,
-              background:
-                kind === "background"
-                  ? corrected
-                  : await store.write(
-                      index,
-                      "background.png",
-                      store.read(candidate.assetRefs.background),
-                    ),
-            },
+            assetRefs,
+            creatures,
             cost: {
               ...candidate.cost,
               paidImageCalls,

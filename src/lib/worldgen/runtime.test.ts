@@ -861,6 +861,41 @@ describe("continuous production reserve", () => {
     ).toHaveLength(1);
   });
 
+  it("regenerates only a rejected adult and keeps its canonical baby and adolescent", async () => {
+    reached();
+    writeHouseholdSettings(db, { parentWorldValidation: false });
+    let time = now().getTime(),
+      rejectAdult = true;
+    const { worker, requests } = runtime(
+      { automaticRecovery: true, now: () => new Date(time) },
+      (body: string) =>
+        rejectAdult && body.includes("FIRST image is the ADULT")
+          ? {
+              detectedText: "",
+              unsafeScore: 0,
+              styleScore: 1,
+              identityMatches: true,
+              growthVisible: false,
+            }
+          : undefined,
+    );
+    expect((await worker.tick()).processed.outcome).toBe("failed");
+    const storage = join(cwd, "storage/generated");
+    const prev = readRuntimeCatalogue(6, db.select().from(worlds).get()!.assetRefs, storage);
+    const before = requests.length;
+    time += 10 * 60_000;
+    rejectAdult = false;
+    expect((await worker.tick()).processed.outcome).toBe("done");
+    const after = readRuntimeCatalogue(6, db.select().from(worlds).get()!.assetRefs, storage);
+    expect(after.creatures[0].artRef).toBe(prev.creatures[0].artRef);
+    expect(after.creatures[0].stageArt?.[2]).toBe(prev.creatures[0].stageArt?.[2]);
+    expect(after.creatures[0].stageArt?.[3]).not.toBe(prev.creatures[0].stageArt?.[3]);
+    expect(after.creatures.slice(1)).toEqual(prev.creatures.slice(1));
+    expect(
+      requests.slice(before).filter((body) => JSON.parse(body).generationConfig.responseModalities),
+    ).toHaveLength(1);
+  });
+
   it("recovers a transient planning failure without deleting its record", async () => {
     reached();
     let time = now().getTime();

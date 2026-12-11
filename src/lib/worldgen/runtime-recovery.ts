@@ -19,6 +19,7 @@ export function mayRetryWorld(job: FailedWorld, now: Date): boolean {
   const reason = job.lastError ?? "";
   if (reason.includes(budgetError))
     return job.updatedAt.toISOString().slice(0, 7) !== now.toISOString().slice(0, 7);
+  if (/HTTP 4(?!08\b|29\b)\d{2}\b/.test(reason)) return false;
   const retryable =
     transient.test(reason) ||
     reason.startsWith("QA kid-safe échouée") ||
