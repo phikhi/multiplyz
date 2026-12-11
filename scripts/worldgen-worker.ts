@@ -10,6 +10,7 @@ import { getApprovedMaster } from "../src/lib/worldgen/reference-assets";
 import { readMasterBytesFromDisk } from "../src/lib/worldgen/socle-assets";
 import { lastReservedWorld, socleSize } from "../src/lib/worldgen/future-worlds";
 import { createWorldRuntime } from "../src/lib/worldgen/runtime";
+import { parseWorldgenMode } from "../src/lib/worldgen/worker-mode";
 
 function alive(pid: number): boolean {
   try {
@@ -21,9 +22,7 @@ function alive(pid: number): boolean {
 }
 
 async function main() {
-  const mode = process.argv[2] ?? "--check";
-  if (!["--check", "--once", "--daemon"].includes(mode) || process.argv.length > 3)
-    throw new Error("Usage : worldgen-worker.ts [--check|--once|--daemon]");
+  const { mode, automaticRecovery } = parseWorldgenMode(process.argv.slice(2));
   const path = resolve(process.env.DATABASE_PATH ?? "data/multiplyz.sqlite");
   const sqlite = new Database(path, { readonly: mode === "--check", fileMustExist: true });
   const db = drizzle(sqlite, { schema });
@@ -51,7 +50,7 @@ async function main() {
       (i) => i >= socle,
     );
     const lockPath = join(dirname(path), "worldgen-worker.lock");
-    if (existsSync(lockPath) && mode === "daemon" && process.env.WORLDGEN_SYSTEM_LOCK === "1") {
+    if (existsSync(lockPath) && automaticRecovery && process.env.WORLDGEN_SYSTEM_LOCK === "1") {
       // The launcher holds the OS flock. An old PID from a hard stop can never own this new lock.
       const owner: { pid?: number } = JSON.parse(readFileSync(lockPath, "utf8"));
       if (Number.isSafeInteger(owner.pid) && owner.pid! > 1 && !alive(owner.pid!))
@@ -99,7 +98,7 @@ async function main() {
     sqlite.pragma("busy_timeout=5000");
     const worker = createWorldRuntime(db, {
       cwd: process.cwd(),
-      automaticRecovery: mode === "daemon",
+      automaticRecovery,
       apiKey: model.apiKey,
       imageModel: model.model,
       qaModel: process.env.WORLDGEN_QA_MODEL!,
