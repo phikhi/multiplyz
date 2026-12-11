@@ -680,7 +680,7 @@ export class WorldModerationError extends Error {
  * `hasActiveJobForWorld` : SQLite filtre l'index dans le json du `payload` (jamais de scan pleine-table
  * + filtre mémoire `parseWorldIndex`). Un job `done` d'un **autre** index ne matche donc jamais.
  */
-export function worldPassedQa(db: AppDatabase, worldIndex: number): boolean {
+export function worldPassedQa(db: Pick<AppDatabase, "select">, worldIndex: number): boolean {
   return (
     db
       .select({ n: count() })
