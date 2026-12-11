@@ -91,3 +91,19 @@ Après mise en service, prévoir un backup SQLite cohérent régulier, les asset
 ## État des vérifications
 
 Voir le [compte rendu de stabilisation](../../docs/playthroughs/TEDDy-stabilisation.md). Les tests unitaires passent ; le seuil global de couverture à 100 % reste non atteint. Le canari historique demande une adaptation isolée : sa configuration actuelle lance migrations/seeds et remplace sa base E2E. Ne pas l’utiliser contre une base familiale ou de contrôle existante. Ces points restent ouverts avant de déclarer la stabilisation finale achevée.
+
+### Réserve de mondes et reprise
+
+Configurer un seul processus Forge, non-root et isolé, qui lance
+`bash deploy/forge/start-worldgen.sh` depuis la release du worker. Partager `.env`,
+`storage/` (catalogues, caches et journal budgétaire) et la même base SQLite que
+le site. Fournir les illustrations historiques de `public/generated/` à la release.
+Le worker entretient la réserve prévue par le jeu, sans relancer les mondes déjà atteints.
+Il réessaie les erreurs transitoires avec délai, remet les échecs dus au plafond en
+attente jusqu'au mois suivant, et conserve les versions précédentes des plans.
+Un nouveau thème n'utilise jamais le plan d'un ancien thème. Une illustration de
+scène rejetée est corrigée sans refaire les créatures ; un stade refusé est redessiné
+avec les stades qui en dépendent. Une validation antérieure
+n'est réutilisée que si le modèle et la requête exacte (images et contexte) sont identiques.
+Le passage à `active` reste conditionné à la validation complète et au réglage parental.
+En cas de panne ou de plafond, le socle du jeu reste le repli normal.

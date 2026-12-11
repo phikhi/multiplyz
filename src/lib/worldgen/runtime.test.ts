@@ -96,6 +96,7 @@ function runtime(
     requests.push(body);
     onRequest?.(body);
     const input = JSON.parse(body);
+    const verdict: unknown = typeof signal === "function" ? signal(body) : signal;
     const designRequest = input.generationConfig.responseSchema?.properties?.creatures;
     const planningContext = designRequest
       ? input.contents[0].parts.at(-1).text.match(/WORLD (\d+), THEME (\w+)\./)
@@ -137,9 +138,9 @@ function runtime(
           : designRequest
             ? vision(testCreatureDesign(Number(planningContext[1]), planningContext[2]))
             : vision(
-                signal && typeof signal === "object"
-                  ? { habitatMatches: true, visuallyDistinct: true, ...signal }
-                  : signal,
+                verdict && typeof verdict === "object"
+                  ? { habitatMatches: true, visuallyDistinct: true, ...verdict }
+                  : verdict,
               ),
       ),
       { status: input.generationConfig.responseModalities ? 200 : inspectionStatus },
@@ -819,4 +820,103 @@ it("returns 404 for a syntactically valid immutable reference whose file is miss
   });
   expect(result.status).toBe(404);
   expect(await result.text()).toBe("");
+});
+
+describe("continuous production reserve", () => {
+  it("retries a rejected Teddy after a delay, reusing the accepted pictures and keeping the next world in order", async () => {
+    reached();
+    writeHouseholdSettings(db, { parentWorldValidation: false });
+    let time = now().getTime();
+    let rejectTeddy = true;
+    const { worker, requests } = runtime(
+      { automaticRecovery: true, now: () => new Date(time) },
+      (body: string) =>
+        rejectTeddy && body.includes("as a teddy for")
+          ? {
+              detectedText: "ABC",
+              unsafeScore: 0,
+              styleScore: 1,
+            }
+          : undefined,
+    );
+    expect((await worker.tick()).processed.outcome).toBe("failed");
+    const previous = db.select().from(worlds).get()!;
+    const rejected = readRuntimeCatalogue(6, previous.assetRefs, join(cwd, "storage/generated"));
+    expect(previous.status).toBe("buffered");
+    expect(db.select().from(jobs).all()).toHaveLength(1);
+    const before = requests.length;
+    time += 9 * 60_000;
+    expect((await worker.tick()).processed.outcome).toBe("idle");
+    expect(requests).toHaveLength(before);
+    time += 60_000;
+    rejectTeddy = false;
+    expect((await worker.tick()).processed.outcome).toBe("done");
+    const after = db.select().from(worlds).get()!;
+    const published = readRuntimeCatalogue(6, after.assetRefs, join(cwd, "storage/generated"));
+    expect(after.status).toBe("active");
+    expect(published.creatures).toEqual(rejected.creatures);
+    expect(published.assetRefs.teddy).not.toBe(rejected.assetRefs.teddy);
+    expect(
+      requests.slice(before).filter((body) => JSON.parse(body).generationConfig.responseModalities),
+    ).toHaveLength(1);
+  });
+
+  it("regenerates only a rejected adult and keeps its canonical baby and adolescent", async () => {
+    reached();
+    writeHouseholdSettings(db, { parentWorldValidation: false });
+    let time = now().getTime(),
+      rejectAdult = true;
+    const { worker, requests } = runtime(
+      { automaticRecovery: true, now: () => new Date(time) },
+      (body: string) =>
+        rejectAdult && body.includes("FIRST image is the ADULT")
+          ? {
+              detectedText: "",
+              unsafeScore: 0,
+              styleScore: 1,
+              identityMatches: true,
+              growthVisible: false,
+            }
+          : undefined,
+    );
+    expect((await worker.tick()).processed.outcome).toBe("failed");
+    const storage = join(cwd, "storage/generated");
+    const prev = readRuntimeCatalogue(6, db.select().from(worlds).get()!.assetRefs, storage);
+    const before = requests.length;
+    time += 10 * 60_000;
+    rejectAdult = false;
+    expect((await worker.tick()).processed.outcome).toBe("done");
+    const after = readRuntimeCatalogue(6, db.select().from(worlds).get()!.assetRefs, storage);
+    expect(after.creatures[0].artRef).toBe(prev.creatures[0].artRef);
+    expect(after.creatures[0].stageArt?.[2]).toBe(prev.creatures[0].stageArt?.[2]);
+    expect(after.creatures[0].stageArt?.[3]).not.toBe(prev.creatures[0].stageArt?.[3]);
+    expect(after.creatures.slice(1)).toEqual(prev.creatures.slice(1));
+    expect(
+      requests.slice(before).filter((body) => JSON.parse(body).generationConfig.responseModalities),
+    ).toHaveLength(1);
+  });
+
+  it("recovers a transient planning failure without deleting its record", async () => {
+    reached();
+    let time = now().getTime();
+    const planner = vi.fn(async ({ index, theme }: { index: number; theme: string }) =>
+      testCreatureDesign(index, theme),
+    );
+    planner.mockRejectedValueOnce(new Error("Conception de créatures indisponible (HTTP 503)."));
+    const { worker, requests } = runtime({
+      automaticRecovery: true,
+      planCreatures: planner,
+      now: () => new Date(time),
+    });
+    expect((await worker.tick()).processed.outcome).toBe("failed");
+    expect(planner).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveLength(0);
+    time += 10 * 60_000;
+    expect((await worker.tick()).processed.outcome).toBe("done");
+    expect(planner).toHaveBeenCalledTimes(2);
+    const theme = planner.mock.calls[0][0].theme;
+    const planDir = join(cwd, "storage/worldgen/designs/themes", theme);
+    expect(readFileSync(join(planDir, "world-6-failed.json"), "utf8")).toContain("HTTP 503");
+    expect(readFileSync(join(planDir, "world-6-retry-1/world-6.json"), "utf8")).toContain(theme);
+  });
 });

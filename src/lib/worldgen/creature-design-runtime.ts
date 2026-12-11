@@ -34,12 +34,13 @@ export function creatureHistory(
   db: Pick<AppDatabase, "select">,
   storage: string,
   excludeIndex: number,
+  include?: (row: typeof worlds.$inferSelect) => boolean,
 ): HistoricalCreature[] {
   const entries = new Map<string, HistoricalCreature>();
   for (const c of db.select().from(characters).all())
     entries.set(c.id, { id: c.id, name: c.nameDefault, artRefs: stageArtRefs(c) });
   for (const row of db.select().from(worlds).all()) {
-    if (row.index === excludeIndex) continue;
+    if (row.index === excludeIndex || (include && !include(row))) continue;
     const world = readRuntimeCatalogue(row.index, row.assetRefs, storage);
     for (const c of world.creatures) {
       const published = entries.get(c.id);

@@ -1,7 +1,8 @@
 /** Direct Node entry point. Default --check is read-only; never migrates, seeds or resets a DB. */
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { mkdirSync, openSync, writeFileSync, closeSync, unlinkSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, linkSync, readFileSync, unlinkSync, existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { dirname, resolve, join } from "node:path";
 import * as schema from "../src/lib/db/schema";
 import { getConfig, getWorldGenConfig } from "../src/config/server-config";
@@ -9,6 +10,15 @@ import { getApprovedMaster } from "../src/lib/worldgen/reference-assets";
 import { readMasterBytesFromDisk } from "../src/lib/worldgen/socle-assets";
 import { lastReservedWorld, socleSize } from "../src/lib/worldgen/future-worlds";
 import { createWorldRuntime } from "../src/lib/worldgen/runtime";
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
 
 async function main() {
   const mode = process.argv[2] ?? "--check";
@@ -41,6 +51,12 @@ async function main() {
       (i) => i >= socle,
     );
     const lockPath = join(dirname(path), "worldgen-worker.lock");
+    if (existsSync(lockPath) && mode === "daemon" && process.env.WORLDGEN_SYSTEM_LOCK === "1") {
+      // The launcher holds the OS flock. An old PID from a hard stop can never own this new lock.
+      const owner: { pid?: number } = JSON.parse(readFileSync(lockPath, "utf8"));
+      if (Number.isSafeInteger(owner.pid) && owner.pid! > 1 && !alive(owner.pid!))
+        unlinkSync(lockPath);
+    }
     if (existsSync(lockPath))
       missing.push(
         "verrou worker déjà présent (vérifier le processus avant de retirer un verrou orphelin)",
@@ -64,17 +80,26 @@ async function main() {
     }
     if (missing.length) throw new Error("Prérequis manquants : " + missing.join(", "));
     mkdirSync(dirname(lockPath), { recursive: true });
-    const fd = openSync(lockPath, "wx");
-    lock = lockPath;
+    const lockCandidate = `${lockPath}.${randomUUID()}.tmp`;
+    writeFileSync(
+      lockCandidate,
+      JSON.stringify({ pid: process.pid, started: new Date().toISOString() }),
+      {
+        flag: "wx",
+        mode: 0o600,
+      },
+    );
     try {
-      writeFileSync(fd, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+      linkSync(lockCandidate, lockPath);
+      lock = lockPath;
     } finally {
-      closeSync(fd);
+      unlinkSync(lockCandidate);
     }
     sqlite.pragma("foreign_keys=ON");
     sqlite.pragma("busy_timeout=5000");
     const worker = createWorldRuntime(db, {
       cwd: process.cwd(),
+      automaticRecovery: mode === "daemon",
       apiKey: model.apiKey,
       imageModel: model.model,
       qaModel: process.env.WORLDGEN_QA_MODEL!,

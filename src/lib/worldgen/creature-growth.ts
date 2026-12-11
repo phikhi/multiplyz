@@ -97,6 +97,8 @@ type GrowthDeps = Pick<GenerateWorldDeps, "generate" | "writeAsset" | "config"> 
   readAsset: (ref: string) => Buffer;
   onStage?: (stage: 2 | 3, ref: string, prompt: string) => void;
   correction?: (stage: 2 | 3) => string;
+  /** Keep an existing adolescent when correcting only its adult. */
+  fromStage?: 2 | 3;
 };
 
 /** Canonical references stay unchanged; each completed stage can be journalled before the next call. */
@@ -110,7 +112,13 @@ export async function generateCreatureStages(
   let adolescent: Buffer | undefined;
   const stageArt = {} as Record<"2" | "3", string>;
   const stagePrompts = {} as Record<"2" | "3", string>;
-  for (const stage of [2, 3] as const) {
+  if (deps.fromStage === 3) {
+    if (!creature.stageArt?.[2]) throw new Error("Adolescent de référence manquant.");
+    stageArt[2] = creature.stageArt[2];
+    stagePrompts[2] = creature.stagePrompts?.[2] ?? "";
+    adolescent = deps.readAsset(stageArt[2]);
+  }
+  for (const stage of deps.fromStage === 3 ? ([3] as const) : ([2, 3] as const)) {
     const config = creature.design
       ? {
           ...deps.config,
