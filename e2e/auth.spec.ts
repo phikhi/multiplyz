@@ -34,20 +34,13 @@ const manageProfileLabel = (name: string) => manage.profileLabel.replace("{prén
 const digit = (d: string) => strings.pinPad.digit.replace("{d}", d);
 let recoveryCode = "";
 async function enterPin(page: Page, pin: string) {
-  for (const d of pin)
-    await page.getByRole("button", { name: digit(d), exact: true }).click({ force: true });
+  for (const d of pin) await page.getByRole("button", { name: digit(d), exact: true }).click();
 }
 async function login(page: Page, name = "Léa", pin = "1234") {
   await page.goto("/");
   await page.getByRole("button", { name: selectorLabel(name), exact: true }).click();
   await enterPin(page, pin);
-  // The selector first navigates to the server-side return resolver. On a cold
-  // webpack compile that redirect can remain visible briefly; force a fresh
-  // request so the resolver is observed instead of treating the intermediate
-  // URL as a failed login.
-  await expect(page).toHaveURL(/\/(carte|jouer|repos|reprendre)$/, { timeout: 15_000 });
-  if (page.url().endsWith("/reprendre")) await page.goto("/carte");
-  await expect(page).toHaveURL(/\/(carte|jouer|repos|jouer)$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/(carte|jouer|repos)$/, { timeout: 15_000 });
 }
 async function parentLogin(page: Page, pin = "9876") {
   await page.goto("/parent/connexion");
@@ -255,18 +248,23 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
     }
   });
   test("connexion enfant, carte puis diagnostic sans note", async ({ page }) => {
+    test.setTimeout(150_000);
     await login(page);
-    await enterCurrentLevelFromMap(page);
+    await phase(page, "arrival");
     await expect(page.getByRole("heading", { name: daily.diagnosticTitle })).toBeVisible();
     await page.getByRole("button", { name: daily.diagnosticBegin }).click();
     await phase(page, "question");
     await expect(page.getByRole("group", { name: forest.answerLabel })).toBeVisible();
     await expect(page.getByText(/score/i)).toHaveCount(0);
-    // The complete diagnostic is exercised by the server/engine tests; this
-    // browser check keeps its first real question and its no-score contract,
-    // then leaves the shared household ready for the following journeys.
-    await page.goto("/");
-    await expect(page.getByRole("button", { name: profileLabel })).toBeVisible();
+    await finishQuestions(page);
+    await expect(
+      page
+        .locator(".forest-panel")
+        .getByRole("heading", { name: daily.diagnosticDone, exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: daily.diagnosticMap }).click();
+    await expect(page).toHaveURL(/\/carte$/);
+    expect(count("mastery", profileId("Léa"))).toBeGreaterThan(0);
   });
   test("canari : aide, reprise après réponse perdue, récompense unique, carte et collection", async ({
     page,
@@ -408,7 +406,7 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
   test("fiche compagnon : art en grand et surnom conservé après rechargement", async ({ page }) => {
     await cookie(page, COLLECTION_SESSION_TOKEN);
     await page.goto("/collection");
-    await page.locator('[data-collection-card="e2e:collection:1"]').click();
+    await page.locator(`[data-collection-card="${COLLECTION_CREATURES[0].id}"] a`).click();
     await loadedArt(page.locator('[data-asset="creature-detail-art"]'), 180);
     await page.getByRole("button", { name: strings.collection.rename, exact: true }).click();
     await page.getByRole("textbox", { name: strings.collection.renameLabel }).fill("Nuage doux");
@@ -427,10 +425,10 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
     await enterCurrentLevelFromMap(page);
     await page.getByRole("button", { name: forest.begin }).click();
     await finishQuestions(page);
+    await expect(page.getByText(companions.added, { exact: true })).toBeVisible();
     await page.getByRole("button", { name: forest.results, exact: false }).click();
     await phase(page, "results");
     await loadedArt(page.locator('[data-asset="forest-legendary"]'), 180);
-    await expect(page.getByText(companions.added, { exact: true })).toBeVisible();
     await page.getByRole("button", { name: companions.visit }).click();
     await expect(page).toHaveURL(/\/collection\//);
     await loadedArt(page.locator('[data-asset="creature-detail-art"]'), 180);
@@ -463,7 +461,7 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
   }) => {
     await parentLogin(page);
     await expect(page.getByRole("heading", { name: p.title("Léa") })).toBeVisible();
-    await expect(page.locator(".parent-skill-grid article")).toHaveCount(4);
+    await expect(page.locator(".parent-skills article")).toHaveCount(4);
     await page
       .getByRole("combobox", { name: p.profile, exact: true })
       .selectOption({ label: CANARI_PROFILE_NAME });

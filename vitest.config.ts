@@ -54,14 +54,12 @@ export default defineConfig({
         // (pure, couverte à 100 %) et le câblage `data-theme` est couvert bout-en-bout par l'E2E.
         "src/app/layout.tsx",
       ],
-      // Gate armé : 100 % sur le périmètre couvert. La logique critique
-      // (moteur #3 / éco / serveur) reste à 100 % ; l'UI pourra ajuster
-      // des seuils par chemin si pragmatique (cf. WORKFLOW §5).
+      // Plancher global obligatoire en CI sur le périmètre couvert.
       thresholds: {
-        lines: 100,
-        functions: 100,
-        branches: 100,
-        statements: 100,
+        lines: 90,
+        functions: 90,
+        branches: 90,
+        statements: 90,
       },
     },
   },

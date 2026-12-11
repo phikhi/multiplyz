@@ -72,13 +72,17 @@ export async function seedCanariProfile(): Promise<number> {
     // `seedDiagnosticMastery` calcule la MÊME forme de ligne qu'un VRAI diagnostic (boîte Leitner
     // amorcée, échéance dérivée, compteurs) — jamais un état inventé ici. `responseMs` modéré
     // (2000ms) : peu importe fluent/lent, seul compte `needsDiagnostic()===false` en sortie.
-    const now = Date.now();
-    const responses: DiagnosticResponse[] = SKILLS.map((skill) => ({
-      factKey: generateFacts(skill)[0].key,
-      skill,
-      correct: true,
-      responseMs: 2000,
-    }));
+    // Ten due facts are needed for the full-loop canary. Four newly learned
+    // facts are not due yet and only yield the two permitted new questions.
+    const now = Date.now() - 30 * 86400000;
+    const responses: DiagnosticResponse[] = SKILLS.flatMap((skill) =>
+      generateFacts(skill).map((fact) => ({
+        factKey: fact.key,
+        skill,
+        correct: true,
+        responseMs: 2000,
+      })),
+    );
     const config = loadEngineConfig(process.env);
     const seeded = seedDiagnosticMastery(responses, config, now);
 
