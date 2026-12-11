@@ -470,7 +470,9 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
     await page.getByRole("combobox", { name: p.period, exact: true }).selectOption("all");
     await page.getByRole("button", { name: p.apply, exact: true }).click();
     await expect(page.getByRole("heading", { name: p.title(CANARI_PROFILE_NAME) })).toBeVisible();
-    await expect(page.getByText(p.answers(9, 10), { exact: true })).toBeVisible();
+    const accuracy = page.locator(".parent-accuracy");
+    await expect(accuracy.getByRole("heading", { name: p.accuracy, exact: true })).toBeVisible();
+    await expect(accuracy.getByText(p.answers(9, 10), { exact: true })).toBeVisible();
     await expect(page.getByText(p.levels(1, 11), { exact: true })).toBeVisible();
     for (const width of [1024, 390, 320]) {
       await page.setViewportSize({ width, height: 850 });
@@ -531,7 +533,9 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
     await enterPin(page, "2222");
     await expect(page.getByText(strings.login.error)).toBeVisible();
     await enterPin(page, "3333");
-    await expect(page).toHaveURL(/\/carte$/);
+    await expect(page).toHaveURL(/\/jouer$/);
+    await phase(page, "arrival");
+    await expect(page.getByRole("heading", { name: daily.diagnosticTitle })).toBeVisible();
   });
   test("profils : suppression du frère, purge et révocation de sa session", async ({ page }) => {
     await cookie(page, SIBLING_SESSION_TOKEN);
@@ -582,8 +586,8 @@ test.describe.serial("TEDDy : foyer, aventure et carnet familial", () => {
   }) => {
     const rec = strings.recovery;
     await page.goto("/");
-    await page.getByRole("button", { name: strings.parent.entryLabel }).click();
-    await page.getByRole("button", { name: strings.parent.forgot }).click();
+    await page.getByRole("button", { name: strings.parent.entryLabel, exact: true }).click();
+    await page.getByRole("link", { name: strings.parent.forgot, exact: true }).click();
     await expect(page).toHaveURL(/\/parent\/recuperation$/);
     await expect(page.getByRole("button", { name: rec.verify })).toBeDisabled();
     await page.getByRole("textbox").fill(recoveryCode);
